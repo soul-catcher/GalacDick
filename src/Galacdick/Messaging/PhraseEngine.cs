@@ -147,11 +147,16 @@ public sealed partial class PhraseEngine(PhraseCatalog catalog, Random rng)
 
     private static string Fill(string template, Dictionary<string, string> tokens)
     {
-        foreach (var (token, value) in tokens)
-            template = template.Replace($"{{{token}}}", value);
+        // Одним проходом: подставленные значения повторно не сканируются —
+        // юзер с именем «{length}» получит именно такое имя, а не чужой токен
+        var filled = TokenRegex().Replace(template,
+            m => tokens.TryGetValue(m.Groups[1].Value, out var value) ? value : m.Value);
         // «1 352 а.е.» + точка шаблона = «а.е..» — схлопываем, не трогая многоточия
-        return DoubleDotRegex().Replace(template, ".");
+        return DoubleDotRegex().Replace(filled, ".");
     }
+
+    [GeneratedRegex(@"\{([a-zA-Z]+)\}")]
+    private static partial Regex TokenRegex();
 
     [GeneratedRegex(@"(?<!\.)\.\.(?!\.)")]
     private static partial Regex DoubleDotRegex();
