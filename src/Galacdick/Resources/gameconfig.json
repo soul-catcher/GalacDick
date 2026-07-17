@@ -1,0 +1,44 @@
+// Игровые коэффициенты galacdick.
+// КАНОН: .ai/design/gamedesign.md §4 — менять только синхронно с диздоком.
+// x = log10(длины в метрах); старт 10 см → x = −1; Вселенная ≈ 26.94.
+{
+  "startLogLength": -1.0,
+
+  // Граница игровых суток — календарный день в этой таймзоне (кулдаун замера)
+  "dayBoundaryTimeZone": "Europe/Moscow",
+
+  // Рост за замер: Δx ~ U(min, max) → +13…+26 %, среднее ≈ +19.3 %/день
+  "growthRollMin": 0.053,
+  "growthRollMax": 0.100,
+
+  // Хазард-стена: p(x) = base + scale · σ((x − midpoint) / steepness)
+  "hazardBase": 0.006,
+  "hazardScale": 0.294,
+  "hazardMidpoint": 29.5,
+  "hazardSteepness": 1.3,
+  "hazardCap": 0.95,
+
+  // Отвал: D = U(dropBaseMin, dropBaseMax) + max(0, x − порог) · U(taxMin, taxMax)
+  "dropBaseMin": 2.3,
+  "dropBaseMax": 4.6,
+  "dropTaxThreshold": 26.0,
+  "dropTaxMin": 0.7,
+  "dropTaxMax": 1.4,
+
+  // Тяжесть отвала для фраз: лёгкий < heavy ≤ тяжёлый < catastrophic ≤ катастрофический
+  "fallHeavyThreshold": 3.0,
+  "fallCatastrophicThreshold": 6.0,
+
+  "jackpotMultiplier": 3.0,
+
+  // Событие «улетел за пределы» с гистерезисом
+  "beyondUniverseThreshold": 28.0,
+  "beyondUniverseReset": 26.0,
+
+  // Режимы замера (push-your-luck)
+  "modes": {
+    "calm":  { "growthMult": 1.0, "riskMult": 1.0, "jackpotChance": 0.015 },
+    "risky": { "growthMult": 2.0, "riskMult": 2.2, "jackpotChance": 0.015 },
+    "allIn": { "growthMult": 3.5, "riskMult": 4.5, "jackpotChance": 0.03 }
+  }
+}
