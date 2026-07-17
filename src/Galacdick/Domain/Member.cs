@@ -51,6 +51,19 @@ public sealed class Member
 
     public void Rename(string displayName) => DisplayName = displayName;
 
+    /// <summary>Анти-повтор фраз: кольцо последних ~25 id (phrases-algorithm.md §4).</summary>
+    public void RememberPhrase(string id) => Remember(RecentPhraseIds, id, 25);
+
+    /// <summary>Анти-повтор сравнений: кольцо последних ~15 id.</summary>
+    public void RememberComparison(string id) => Remember(RecentComparisonIds, id, 15);
+
+    private static void Remember(List<string> ring, string id, int cap)
+    {
+        ring.Remove(id); // повтор уезжает в хвост, а не дублируется
+        ring.Add(id);
+        while (ring.Count > cap) ring.RemoveAt(0);
+    }
+
     /// <summary>
     /// Одна попытка замера в игровые сутки <paramref name="today"/>.
     /// Кулдаун ничего не тратит и не мутирует; повторный вызов безопасен.
