@@ -37,6 +37,15 @@ Console.CancelKeyPress += (_, e) =>
 var bot = new TelegramBotClient(token, cancellationToken: cts.Token);
 var me = await bot.GetMe();
 await bot.DeleteWebhook(); // страховка от 409, если токен когда-либо жил на вебхуке
+await bot.SetMyCommands(
+[
+    ("/grow", "замерить: клавиатура режимов"),
+    ("/grow_safe", "🍆 спокойно замерить"),
+    ("/grow_risk", "🎲 рискнуть: рост ×2, риск ×2.2"),
+    ("/grow_allin", "🚀 всё или ничего: рост ×3.5, риск ×4.5"),
+    ("/top", "рейтинг чата по текущей длине"),
+    ("/help", "как это устроено"),
+]); // меню команд: при наборе /grow Телеграм подскажет и шорткаты
 var handler = new GalacdickBot(bot, me, config, catalog);
 bot.OnError += handler.OnError;
 bot.OnMessage += handler.OnMessage;

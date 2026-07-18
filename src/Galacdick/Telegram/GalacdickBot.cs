@@ -45,6 +45,9 @@ public sealed class GalacdickBot(TelegramBotClient bot, User me, GameConfig conf
         switch (command)
         {
             case "/grow": await OnGrow(msg, user); break;
+            case "/grow_safe": await OnGrowShortcut(msg, user, MeasurementMode.Calm); break;
+            case "/grow_risk": await OnGrowShortcut(msg, user, MeasurementMode.Risky); break;
+            case "/grow_allin": await OnGrowShortcut(msg, user, MeasurementMode.AllIn); break;
             case "/top": await OnTop(msg); break;
             case "/help" or "/start": await bot.SendMessage(msg.Chat, _engine.Help()); break;
         }
@@ -84,6 +87,20 @@ public sealed class GalacdickBot(TelegramBotClient bot, User me, GameConfig conf
         new[] { InlineKeyboardButton.WithCallbackData("🚀 Всё или ничего", $"grow:{userId}:allin") },
     });
 
+    // ---------- шорткаты /grow_safe /grow_risk /grow_allin ----------
+
+    /// <summary>Замер мимо клавиатуры; кулдаун — той же отказ-фразой, что и /grow.</summary>
+    private async Task OnGrowShortcut(Message msg, User user, MeasurementMode mode)
+    {
+        var reply = await MeasureAsync(msg.Chat.Id, user, mode, composeRefusal: true);
+        await bot.SendMessage(msg.Chat, reply.Text!);
+        if (reply.Outcome is null)
+            return; // кулдаун — событий не бывает
+
+        foreach (var evt in await ComposeEventsAsync(msg.Chat.Id, reply.KingBefore, user.Id, reply.Outcome))
+            await bot.SendMessage(msg.Chat, evt);
+    }
+
     // ---------- callback кнопки режима ----------
 
     private async Task OnCallback(CallbackQuery callback)
@@ -110,24 +127,8 @@ public sealed class GalacdickBot(TelegramBotClient bot, User me, GameConfig conf
             _ => MeasurementMode.Calm,
         };
 
-        using var db = BotDbContext.CreateProduction();
-        var chatId = message.Chat.Id;
-        var member = await db.FindMemberAsync(chatId, callback.From.Id);
-        if (member is null)
-        {
-            member = Member.Create(chatId, callback.From.Id, DisplayNameOf(callback.From), config, DateTime.UtcNow);
-            db.Members.Add(member);
-        }
-        else
-        {
-            member.Rename(DisplayNameOf(callback.From));
-        }
-
-        // короля фиксируем ДО замера: EF вернёт трекнутый экземпляр, мутации после — исказят срез
-        var kingBefore = Snapshot(await db.KingOfChatAsync(chatId));
-
-        var outcome = member.Measure(mode, config, Random.Shared, GameDay.Today(config));
-        if (outcome is MeasurementOutcome.Cooldown)
+        var reply = await MeasureAsync(message.Chat.Id, callback.From, mode, composeRefusal: false);
+        if (reply.Cooldown)
         {
             // даблклик или вчерашняя клавиатура: только тост — edit затёр бы
             // свежее сообщение с результатом замера текстом отказа
@@ -136,21 +137,67 @@ public sealed class GalacdickBot(TelegramBotClient bot, User me, GameConfig conf
         }
 
         await bot.AnswerCallbackQuery(callback.Id);
-        var text = _engine.ComposeMeasurement(member, outcome);
-        await db.SaveChangesAsync(); // состояние замера + кольца — одной транзакцией
-
         try
         {
-            await bot.EditMessageText(message.Chat, message.Id, text);
+            await bot.EditMessageText(message.Chat, message.Id, reply.Text!);
         }
         catch (ApiRequestException)
         {
-            await bot.SendMessage(message.Chat, text); // старую клавиатуру уже не отредактировать
+            await bot.SendMessage(message.Chat, reply.Text!); // старую клавиатуру уже не отредактировать
         }
 
+        foreach (var evt in await ComposeEventsAsync(message.Chat.Id, reply.KingBefore, callback.From.Id, reply.Outcome!))
+            await bot.SendMessage(message.Chat, evt);
+    }
+
+    // ---------- общий сценарий замера ----------
+
+    private sealed record MeasureReply(bool Cooldown, string? Text, KingSnapshot? KingBefore, MeasurementOutcome? Outcome);
+
+    /// <summary>
+    /// Ядро замера для кнопки и шортката: участник, король «до», Measure, сохранение, текст.
+    /// События — отдельным шагом (<see cref="ComposeEventsAsync"/>) ПОСЛЕ показа результата:
+    /// замер уже закоммичен, и сбой запроса короля не должен оставить игрока без текста.
+    /// composeRefusal — шорткату на кулдауне нужна отказ-фраза, кнопке хватает тоста.
+    /// </summary>
+    private async Task<MeasureReply> MeasureAsync(long chatId, User from, MeasurementMode mode, bool composeRefusal)
+    {
+        using var db = BotDbContext.CreateProduction();
+        var member = await db.FindMemberAsync(chatId, from.Id);
+        if (member is null)
+        {
+            member = Member.Create(chatId, from.Id, DisplayNameOf(from), config, DateTime.UtcNow);
+            db.Members.Add(member);
+        }
+        else
+        {
+            member.Rename(DisplayNameOf(from));
+        }
+
+        // короля фиксируем ДО замера: EF вернёт трекнутый экземпляр, мутации после — исказят срез
+        var kingBefore = Snapshot(await db.KingOfChatAsync(chatId));
+
+        var outcome = member.Measure(mode, config, Random.Shared, GameDay.Today(config));
+        if (outcome is MeasurementOutcome.Cooldown)
+        {
+            if (!composeRefusal)
+                return new(Cooldown: true, null, null, null);
+            var refusal = _engine.ComposeMeasurement(member, outcome);
+            await db.SaveChangesAsync(); // кольцо анти-повтора
+            return new(Cooldown: true, refusal, null, null);
+        }
+
+        var text = _engine.ComposeMeasurement(member, outcome);
+        await db.SaveChangesAsync(); // состояние замера + кольца — одной транзакцией
+        return new(Cooldown: false, text, kingBefore, outcome);
+    }
+
+    /// <summary>Король «после» — свежим контекстом: всё уже в БД, обработка последовательная.</summary>
+    private async Task<List<string>> ComposeEventsAsync(long chatId, KingSnapshot? kingBefore, long userId, MeasurementOutcome outcome)
+    {
+        using var db = BotDbContext.CreateProduction();
         var kingAfter = Snapshot(await db.KingOfChatAsync(chatId));
-        foreach (var evt in ChatEventDetector.Detect(kingBefore, kingAfter, member.UserId, outcome))
-            await bot.SendMessage(message.Chat, _engine.ComposeEvent(evt));
+        return [.. ChatEventDetector.Detect(kingBefore, kingAfter, userId, outcome).Select(_engine.ComposeEvent)];
     }
 
     // ---------- /top ----------
