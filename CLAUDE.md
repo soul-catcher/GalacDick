@@ -31,8 +31,11 @@ Telegram-бот для групп: раз в сутки участник «за�
   (`dotnet new/add/ef/build/run`), файлы проекта руками не создавать.
 - **Telegram.Bot** (NuGet, последняя стабильная), long polling. Токен — env
   `GALACDICK_BOT_TOKEN`.
-- **EF Core 10 + SQLite**, богатая доменная модель (логика замера — в `Member.Measure(...)`,
-  математика — в чистом `GrowthEngine`). Миграции `dotnet ef` (локальный tool).
+- **EF Core 10 + PostgreSQL** (`Npgsql.EntityFrameworkCore.PostgreSQL` — канонический
+  провайдер; официального от Microsoft не существует), богатая доменная модель (логика
+  замера — в `Member.Measure(...)`, математика — в чистом `GrowthEngine`). Подключение —
+  unix-сокет локального сервера, БД `galacdick`, peer-auth; строка подключения
+  переопределяется env `GALACDICK_DB_CONNECTION`. Миграции `dotnet ef` (локальный tool).
 - **Без DI-контейнера и Generic Host** — ручная композиция в Program.cs, простая архитектура.
   Сложность проекта — формулы роста/отвала и генерация фраз.
 - Размер хранится как **log10(длины в метрах)** (double) — 28 порядков без переполнения.

@@ -13,8 +13,6 @@ Console.WriteLine($"galacdick: конфиг валиден; {catalog.Stats}.");
 using (var db = BotDbContext.CreateProduction())
 {
     db.Database.Migrate();
-    // WAL — свойство файла БД, но включаем на каждом старте: дёшево и переживает пересоздание файла
-    db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
     Console.WriteLine($"БД готова, участников: {db.Members.Count()}");
 }
 

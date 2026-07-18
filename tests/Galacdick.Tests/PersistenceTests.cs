@@ -1,14 +1,15 @@
 using Galacdick.Data;
 using Galacdick.Domain;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace Galacdick.Tests;
 
 /// <summary>
-/// Слой данных на настоящем SQLite (временный файл, свой на каждый тест): миграции,
-/// roundtrip маппинга Member (включая кольца-списки как JSON-колонки EF 10),
+/// Слой данных на настоящем PostgreSQL (временная БД на том же сервере, своя на каждый тест):
+/// миграции, roundtrip маппинга Member (включая кольца-списки как text[]-массивы Npgsql),
 /// составной ключ (ChatId, UserId) и детерминированный порядок запросов топа.
-/// InMemory-провайдер не используется намеренно — он не ловит проблем реального SQLite.
+/// InMemory-провайдер не используется намеренно — он не ловит проблем реального Postgres.
 /// </summary>
 public sealed class PersistenceTests : IDisposable
 {
@@ -16,26 +17,36 @@ public sealed class PersistenceTests : IDisposable
     private static readonly DateTime NowUtc = new(2026, 7, 17, 12, 0, 0, DateTimeKind.Utc);
     private static readonly DateOnly Day1 = new(2026, 7, 17);
 
-    private readonly string _dbPath =
-        Path.Combine(Path.GetTempPath(), $"galacdick-test-{Guid.NewGuid():N}.db");
+    private readonly string _dbName = $"galacdick_test_{Guid.NewGuid():N}";
 
-    /// <summary>Pooling=False: соединения закрываются по-настоящему, файл свободен для Dispose.</summary>
+    /// <summary>Тот же сервер, что и у продакшн-контекста, но своя БД и без пула:
+    /// соединения закрываются по-настоящему, БД свободна для DROP в Dispose.</summary>
+    private string ConnectionString(string dbName) =>
+        new NpgsqlConnectionStringBuilder(BotDbContext.ResolveConnectionString())
+        {
+            Database = dbName,
+            Pooling = false,
+        }.ConnectionString;
+
     private BotDbContext CreateContext() => new(
         new DbContextOptionsBuilder<BotDbContext>()
-            .UseSqlite($"Data Source={_dbPath};Pooling=False")
+            .UseNpgsql(ConnectionString(_dbName))
             .Options);
 
     private BotDbContext CreateMigratedContext()
     {
         var db = CreateContext();
-        db.Database.Migrate();
+        db.Database.Migrate(); // заодно создаёт саму БД, если её ещё нет
         return db;
     }
 
     public void Dispose()
     {
-        foreach (var suffix in new[] { "", "-wal", "-shm" })
-            File.Delete(_dbPath + suffix);
+        // Служебная БД postgres — чтобы дропнуть тестовую; FORCE добивает висячие соединения
+        using var conn = new NpgsqlConnection(ConnectionString("postgres"));
+        conn.Open();
+        using var drop = new NpgsqlCommand($"""DROP DATABASE IF EXISTS "{_dbName}" WITH (FORCE);""", conn);
+        drop.ExecuteNonQuery();
     }
 
     /// <summary>Участник с нужной длиной — одним детерминированным ростом, без обхода сеттеров.</summary>
@@ -50,14 +61,13 @@ public sealed class PersistenceTests : IDisposable
     // ---------- Миграции ----------
 
     [Fact]
-    public void Migrate_CreatesSchemaOnEmptyFile()
+    public void Migrate_CreatesDatabaseAndSchemaFromScratch()
     {
         using var db = CreateContext();
 
         db.Database.Migrate();
 
-        Assert.True(File.Exists(_dbPath));
-        Assert.Empty(db.Members); // таблица создана и пуста — запрос не падает
+        Assert.Empty(db.Members); // БД и таблица созданы, таблица пуста — запрос не падает
     }
 
     // ---------- Roundtrip агрегата ----------
