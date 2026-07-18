@@ -66,7 +66,8 @@ public sealed class GalacdickBot(TelegramBotClient bot, User me, GameConfig conf
         using var db = BotDbContext.CreateProduction();
         var member = await db.FindMemberAsync(msg.Chat.Id, user.Id);
 
-        if (member is not null && member.LastMeasuredOn is { } last && last >= GameDay.Today(config))
+        if (EnforcesCooldown(msg.Chat) && member is not null
+            && member.LastMeasuredOn is { } last && last >= GameDay.Today(config))
         {
             // кулдаун — отказ сразу, клавиатуру не показываем
             var refusal = _engine.ComposeMeasurement(member, new MeasurementOutcome.Cooldown(last));
@@ -92,7 +93,7 @@ public sealed class GalacdickBot(TelegramBotClient bot, User me, GameConfig conf
     /// <summary>Замер мимо клавиатуры; кулдаун — той же отказ-фразой, что и /grow.</summary>
     private async Task OnGrowShortcut(Message msg, User user, MeasurementMode mode)
     {
-        var reply = await MeasureAsync(msg.Chat.Id, user, mode, composeRefusal: true);
+        var reply = await MeasureAsync(msg.Chat, user, mode, composeRefusal: true);
         await bot.SendMessage(msg.Chat, reply.Text!);
         if (reply.Outcome is null)
             return; // кулдаун — событий не бывает
@@ -102,6 +103,23 @@ public sealed class GalacdickBot(TelegramBotClient bot, User me, GameConfig conf
     }
 
     // ---------- callback кнопки режима ----------
+
+    /// <summary>Кольцо отработавших клавиатур — только для лички: там кулдаун не гасит
+    /// даблклик, и второй тап дал бы второй замер + edit затёр бы текст первого результата.
+    /// Одна клавиатура = один замер. В группах не нужно: даблклик поглощает кулдаун.
+    /// Обработка апдейтов последовательная — синхронизация не требуется.</summary>
+    private readonly HashSet<(long ChatId, int MessageId)> _consumedKeyboards = [];
+    private readonly Queue<(long ChatId, int MessageId)> _consumedKeyboardsOrder = new();
+
+    private bool TryConsumeKeyboard(long chatId, int messageId)
+    {
+        if (!_consumedKeyboards.Add((chatId, messageId)))
+            return false;
+        _consumedKeyboardsOrder.Enqueue((chatId, messageId));
+        while (_consumedKeyboardsOrder.Count > 256)
+            _consumedKeyboards.Remove(_consumedKeyboardsOrder.Dequeue());
+        return true;
+    }
 
     private async Task OnCallback(CallbackQuery callback)
     {
@@ -120,6 +138,12 @@ public sealed class GalacdickBot(TelegramBotClient bot, User me, GameConfig conf
             return;
         }
 
+        if (!EnforcesCooldown(message.Chat) && !TryConsumeKeyboard(message.Chat.Id, message.Id))
+        {
+            await bot.AnswerCallbackQuery(callback.Id, Toast(catalog.Misc["keyboardUsedToast"]));
+            return;
+        }
+
         var mode = modeText switch
         {
             "risky" => MeasurementMode.Risky,
@@ -127,11 +151,12 @@ public sealed class GalacdickBot(TelegramBotClient bot, User me, GameConfig conf
             _ => MeasurementMode.Calm,
         };
 
-        var reply = await MeasureAsync(message.Chat.Id, callback.From, mode, composeRefusal: false);
+        var reply = await MeasureAsync(message.Chat, callback.From, mode, composeRefusal: false);
         if (reply.Cooldown)
         {
-            // даблклик или вчерашняя клавиатура: только тост — edit затёр бы
+            // группы: даблклик или вчерашняя клавиатура — только тост, edit затёр бы
             // свежее сообщение с результатом замера текстом отказа
+            // (в личке кулдауна нет — даблклик гасит кольцо отработавших клавиатур выше)
             await bot.AnswerCallbackQuery(callback.Id, Toast(catalog.Misc["cooldownToast"]));
             return;
         }
@@ -160,13 +185,13 @@ public sealed class GalacdickBot(TelegramBotClient bot, User me, GameConfig conf
     /// замер уже закоммичен, и сбой запроса короля не должен оставить игрока без текста.
     /// composeRefusal — шорткату на кулдауне нужна отказ-фраза, кнопке хватает тоста.
     /// </summary>
-    private async Task<MeasureReply> MeasureAsync(long chatId, User from, MeasurementMode mode, bool composeRefusal)
+    private async Task<MeasureReply> MeasureAsync(Chat chat, User from, MeasurementMode mode, bool composeRefusal)
     {
         using var db = BotDbContext.CreateProduction();
-        var member = await db.FindMemberAsync(chatId, from.Id);
+        var member = await db.FindMemberAsync(chat.Id, from.Id);
         if (member is null)
         {
-            member = Member.Create(chatId, from.Id, DisplayNameOf(from), config, DateTime.UtcNow);
+            member = Member.Create(chat.Id, from.Id, DisplayNameOf(from), config, DateTime.UtcNow);
             db.Members.Add(member);
         }
         else
@@ -175,9 +200,10 @@ public sealed class GalacdickBot(TelegramBotClient bot, User me, GameConfig conf
         }
 
         // короля фиксируем ДО замера: EF вернёт трекнутый экземпляр, мутации после — исказят срез
-        var kingBefore = Snapshot(await db.KingOfChatAsync(chatId));
+        var kingBefore = Snapshot(await db.KingOfChatAsync(chat.Id));
 
-        var outcome = member.Measure(mode, config, Random.Shared, GameDay.Today(config));
+        var outcome = member.Measure(mode, config, Random.Shared, GameDay.Today(config),
+            enforceCooldown: EnforcesCooldown(chat));
         if (outcome is MeasurementOutcome.Cooldown)
         {
             if (!composeRefusal)
@@ -222,6 +248,9 @@ public sealed class GalacdickBot(TelegramBotClient bot, User me, GameConfig conf
     }
 
     // ---------- Общее ----------
+
+    /// <summary>Суточный лимит замера действует только в группах; личка — без кулдауна (диздок §1).</summary>
+    private static bool EnforcesCooldown(Chat chat) => chat.Type is not ChatType.Private;
 
     private static KingSnapshot? Snapshot(Member? king) =>
         king is null ? null : new KingSnapshot(king.UserId, king.DisplayName, king.LogLength);

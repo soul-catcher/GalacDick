@@ -68,10 +68,13 @@ public sealed class Member
     /// Одна попытка замера в игровые сутки <paramref name="today"/>.
     /// Кулдаун ничего не тратит и не мутирует; повторный вызов безопасен.
     /// Сравнение «≥» переживает перевод часов назад: день из будущего тоже кулдаун.
+    /// <paramref name="enforceCooldown"/> false — суточный лимит не действует (личка с ботом,
+    /// диздок §1); остальная механика замера не отличается.
     /// </summary>
-    public MeasurementOutcome Measure(MeasurementMode mode, GameConfig config, Random rng, DateOnly today)
+    public MeasurementOutcome Measure(MeasurementMode mode, GameConfig config, Random rng, DateOnly today,
+        bool enforceCooldown = true)
     {
-        if (LastMeasuredOn is { } last && last >= today)
+        if (enforceCooldown && LastMeasuredOn is { } last && last >= today)
             return new MeasurementOutcome.Cooldown(last);
 
         LastMeasuredOn = today;

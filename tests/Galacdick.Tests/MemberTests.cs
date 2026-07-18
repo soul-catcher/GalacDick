@@ -84,6 +84,22 @@ public class MemberTests
     }
 
     [Fact]
+    public void Measure_WithoutCooldownRemeasuresSameDay()
+    {
+        // Личка с ботом: суточный лимит снят, механика замера та же (диздок §1)
+        var m = NewMember();
+        GrowTo(m, Day1, 0.0);
+
+        var rng = new FakeRandom(Rolls.GrowthBy(Config, 1.0));
+        var outcome = m.Measure(MeasurementMode.Calm, Config, rng, Day1, enforceCooldown: false);
+
+        Assert.IsType<MeasurementOutcome.Grown>(outcome);
+        Assert.Equal(1.0, m.LogLength, 1e-9);
+        Assert.Equal(2, m.TotalMeasurements); // попытка тратится как обычно
+        Assert.Equal(Day1, m.LastMeasuredOn);
+    }
+
+    [Fact]
     public void Measure_NextDayWorksAgain()
     {
         var m = NewMember();
