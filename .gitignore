@@ -8,6 +8,7 @@
 [Dd]ebug/
 [Rr]elease/
 artifacts/
+publish/
 
 # .NET
 *.user
