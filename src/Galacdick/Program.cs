@@ -21,7 +21,7 @@ if (string.IsNullOrWhiteSpace(token))
 {
     Console.WriteLine();
     Console.WriteLine("GALACDICK_BOT_TOKEN не задан — боевой запуск невозможен.");
-    Console.WriteLine("Получи токен у @BotFather (см. .ai/design/architecture.md §5) и задай переменную окружения.");
+    Console.WriteLine("Получи токен у @BotFather (см. docs/architecture.md §5) и задай переменную окружения.");
     Console.WriteLine("Пока — демо слоя сообщений:");
     ShowDemo(config, catalog);
     return;

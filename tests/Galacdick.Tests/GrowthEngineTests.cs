@@ -3,7 +3,7 @@ using Galacdick.Domain;
 namespace Galacdick.Tests;
 
 /// <summary>
-/// Тесты чистой математики GrowthEngine против канона .ai/design/gamedesign.md §4
+/// Тесты чистой математики GrowthEngine против канона docs/gamedesign.md §4
 /// и контракта порядка бросков RNG из шапки GrowthEngine.cs.
 /// </summary>
 public class GrowthEngineTests

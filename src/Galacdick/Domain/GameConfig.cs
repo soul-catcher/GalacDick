@@ -18,7 +18,7 @@ public sealed record ModesConfig
 }
 
 /// <summary>
-/// Все игровые коэффициенты. Канон значений — .ai/design/gamedesign.md §4;
+/// Все игровые коэффициенты. Канон значений — docs/gamedesign.md §4;
 /// файл Resources/gameconfig.json обязан совпадать с каноном (менять синхронно).
 /// </summary>
 public sealed record GameConfig
