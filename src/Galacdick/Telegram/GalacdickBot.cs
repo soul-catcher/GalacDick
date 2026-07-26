@@ -49,7 +49,7 @@ public sealed class GalacdickBot(TelegramBotClient bot, User me, GameConfig conf
             case "/grow_risk": await OnGrowShortcut(msg, user, MeasurementMode.Risky); break;
             case "/grow_allin": await OnGrowShortcut(msg, user, MeasurementMode.AllIn); break;
             case "/top": await OnTop(msg); break;
-            case "/help" or "/start": await bot.SendMessage(msg.Chat, _engine.Help()); break;
+            case "/help" or "/start": await bot.SendMessage(msg.Chat, _engine.Help(), messageThreadId: TopicOf(msg)); break;
         }
     }
 
@@ -72,13 +72,13 @@ public sealed class GalacdickBot(TelegramBotClient bot, User me, GameConfig conf
             // кулдаун — отказ сразу, клавиатуру не показываем
             var refusal = _engine.ComposeMeasurement(member, new MeasurementOutcome.Cooldown(last));
             await db.SaveChangesAsync(); // кольцо анти-повтора
-            await bot.SendMessage(msg.Chat, refusal);
+            await bot.SendMessage(msg.Chat, refusal, messageThreadId: TopicOf(msg));
             return;
         }
 
         var greeting = member is null ? catalog.Misc["firstMeasure"] + "\n\n" : "";
         await bot.SendMessage(msg.Chat, $"{greeting}{DisplayNameOf(user)}, выбирай режим замера:",
-            replyMarkup: ModeKeyboard(user.Id));
+            messageThreadId: TopicOf(msg), replyMarkup: ModeKeyboard(user.Id));
     }
 
     private static InlineKeyboardMarkup ModeKeyboard(long userId) => new(new[]
@@ -94,12 +94,12 @@ public sealed class GalacdickBot(TelegramBotClient bot, User me, GameConfig conf
     private async Task OnGrowShortcut(Message msg, User user, MeasurementMode mode)
     {
         var reply = await MeasureAsync(msg.Chat, user, mode, composeRefusal: true);
-        await bot.SendMessage(msg.Chat, reply.Text!);
+        await bot.SendMessage(msg.Chat, reply.Text!, messageThreadId: TopicOf(msg));
         if (reply.Outcome is null)
             return; // кулдаун — событий не бывает
 
         foreach (var evt in await ComposeEventsAsync(msg.Chat.Id, reply.KingBefore, user.Id, reply.Outcome))
-            await bot.SendMessage(msg.Chat, evt);
+            await bot.SendMessage(msg.Chat, evt, messageThreadId: TopicOf(msg));
     }
 
     // ---------- callback кнопки режима ----------
@@ -168,11 +168,12 @@ public sealed class GalacdickBot(TelegramBotClient bot, User me, GameConfig conf
         }
         catch (ApiRequestException)
         {
-            await bot.SendMessage(message.Chat, reply.Text!); // старую клавиатуру уже не отредактировать
+            // старую клавиатуру уже не отредактировать
+            await bot.SendMessage(message.Chat, reply.Text!, messageThreadId: TopicOf(message));
         }
 
         foreach (var evt in await ComposeEventsAsync(message.Chat.Id, reply.KingBefore, callback.From.Id, reply.Outcome!))
-            await bot.SendMessage(message.Chat, evt);
+            await bot.SendMessage(message.Chat, evt, messageThreadId: TopicOf(message));
     }
 
     // ---------- общий сценарий замера ----------
@@ -234,7 +235,7 @@ public sealed class GalacdickBot(TelegramBotClient bot, User me, GameConfig conf
         var top = await db.TopOfChatAsync(msg.Chat.Id, 10);
         if (top.Count == 0)
         {
-            await bot.SendMessage(msg.Chat, catalog.Misc["topEmpty"]);
+            await bot.SendMessage(msg.Chat, catalog.Misc["topEmpty"], messageThreadId: TopicOf(msg));
             return;
         }
 
@@ -244,13 +245,18 @@ public sealed class GalacdickBot(TelegramBotClient bot, User me, GameConfig conf
             var place = i switch { 0 => "🥇", 1 => "🥈", 2 => "🥉", _ => $"{i + 1}." };
             lines.Add($"{place} {top[i].DisplayName} — {catalog.Formatter.Format(top[i].LogLength)}");
         }
-        await bot.SendMessage(msg.Chat, string.Join('\n', lines));
+        await bot.SendMessage(msg.Chat, string.Join('\n', lines), messageThreadId: TopicOf(msg));
     }
 
     // ---------- Общее ----------
 
     /// <summary>Суточный лимит замера действует только в группах; личка — без кулдауна (диздок §1).</summary>
     private static bool EnforcesCooldown(Chat chat) => chat.Type is not ChatType.Private;
+
+    /// <summary>Тема форум-группы: без явного messageThreadId ответ упал бы в General.
+    /// Только настоящие топики — MessageThreadId есть и у комментариев к постам канала,
+    /// но sendMessage с ним туда вернул бы «message thread not found».</summary>
+    private static int? TopicOf(Message msg) => msg.IsTopicMessage ? msg.MessageThreadId : null;
 
     private static KingSnapshot? Snapshot(Member? king) =>
         king is null ? null : new KingSnapshot(king.UserId, king.DisplayName, king.LogLength);
