@@ -167,15 +167,17 @@ public class PhraseEngineTests
     {
         var member = NewMember();
         var engine = new PhraseEngine(Catalog, new Random(7));
+        var foreignTails = Catalog.Tails
+            .Where(t => t.Bucket is not null and not SizeBucket.Human)
+            .Select(t => t.Text).ToArray();
 
         // 200 сообщений на человеческом масштабе (~1 м): при ~35 % хвостов их наберётся десятки,
         // но бакетные хвосты чужих масштабов (город/планета/omega) не имеют права приклеиться
         for (var i = 0; i < 200; i++)
         {
             var message = engine.ComposeMeasurement(member, Grown(-0.1, 0.0));
-            Assert.DoesNotContain("Пробка на объездной — это из-за тебя.", message);   // t-047, city
-            Assert.DoesNotContain("Экватор нервно сверяет цифры.", message);           // t-049, planet
-            Assert.DoesNotContain("Мультивселенная запросила инструкцию.", message);   // t-059, omega
+            foreach (var tail in foreignTails)
+                Assert.DoesNotContain(tail.Replace("{name}", member.DisplayName), message);
         }
     }
 }
