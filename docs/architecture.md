@@ -42,7 +42,7 @@ src/Galacdick/                    — основной проект: консо�
     RussianPlurals.cs             — one/few/many
   Telegram/
     GalacdickBot.cs               — роутинг /grow (+шорткаты /grow_safe /grow_risk
-                                    /grow_allin) /top /help + callback кнопок + клавиатура
+                                    /grow_allin) /cut /top /help + callback кнопок + клавиатура
                                     режимов (callback: "grow:{userId}:{mode}")
     ChatEventDetector.cs          — чистый детект событий чата (король до/после замера)
   Resources/                      — *.json, CopyToOutputDirectory
@@ -57,7 +57,7 @@ tools/Galacdick.Sim/              — Монте-Карло тюнинг-сим�
 |---|---|
 | `Member` | Агрегат (ChatId, UserId): `LogLength`, `LastMeasuredOn`, кеш имени, статистика, кольцо анти-повтора. Поведение: `Measure(mode, config, rng, today, enforceCooldown = true)` — кулдаун (в личке бот передаёт `false`: лимита нет, диздок §1) → вызов `GrowthEngine` → мутация состояния → `MeasurementOutcome`. |
 | `GrowthEngine` | Статическая чистая математика: `Hazard(x)`, `RollGrowth(...)`, `RollDrop(...)` — псевдокод growth-algorithm.md §6. Без состояния и БД — тривиально тестируется и гоняется симулятором. |
-| `MeasurementOutcome` | `Growth(oldX,newX,jackpot,beyond)` / `Fall(oldX,newX,severity,zeroed)` / `CooldownRefusal` — всё, что нужно `PhraseEngine` для текста. |
+| `MeasurementOutcome` | `Grown` / `Fallen` / `Cooldown` / `Cut` — всё, что нужно `PhraseEngine` для текста. |
 | `GameConfig` | Типизированные коэффициенты из `gameconfig.json`; значения зеркалят диздок §4. |
 | `BotDbContext` | `DbSet<Member>`, композитный ключ (ChatId, UserId), строка подключения (env `GALACDICK_DB_CONNECTION` / сокет по умолчанию). |
 | `PhraseCatalog` | Однократная загрузка и валидация всех JSON-пулов (битые плейсхолдеры/пустые бакеты → отказ старта). |
@@ -71,6 +71,12 @@ tools/Galacdick.Sim/              — Монте-Карло тюнинг-сим�
 показ текста (кнопка редактирует сообщение с клавиатурой, шорткат шлёт новое). События чата —
 отдельным шагом `ComposeEventsAsync` (король «после» свежим контекстом) уже ПОСЛЕ показа:
 замер закоммичен, и сбой запроса короля не должен оставить игрока без текста результата.
+
+Для `/cut` бот хранит в памяти до 256 активных запросов. Ключом служит пара
+`(ChatId, UserId)`, значением — ID сообщения с кнопками и число замеров на момент запроса.
+Бот принимает решение владельца только для последней клавиатуры и только один раз.
+После перезапуска нужен новый запрос. При подтверждении `Member.Cut` проверяет число
+замеров и текущий размер, затем сбрасывает длину и взводит `BeyondUniverseArmed`.
 
 ## 4. Схема БД (таблица `members`)
 

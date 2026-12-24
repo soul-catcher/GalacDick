@@ -11,7 +11,7 @@ namespace Galacdick.Tests;
 /// составной ключ (ChatId, UserId) и детерминированный порядок запросов топа.
 /// InMemory-провайдер не используется намеренно — он не ловит проблем реального Postgres.
 /// </summary>
-public sealed class PersistenceTests : IDisposable
+public sealed partial class PersistenceTests : IDisposable
 {
     private static readonly GameConfig Config = GameConfig.Load();
     private static readonly DateTime NowUtc = new(2026, 7, 17, 12, 0, 0, DateTimeKind.Utc);

@@ -33,7 +33,11 @@ public static class SizeBuckets
 }
 
 /// <summary>Событийные пулы (events.json, ключ "event").</summary>
-public enum EventKind { Jackpot, Beyond, KingOverthrow, LeaderFall, NotYourButton }
+public enum EventKind
+{
+    Jackpot, Beyond, KingOverthrow, LeaderFall, NotYourButton,
+    CutCancelled, CutAtMinimum, NotYourCut
+}
 
 /// <summary>
 /// Формы склонения при числительных: one — «1 …», few — «2–4 …», many — «5+ …»,

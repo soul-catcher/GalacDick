@@ -12,6 +12,7 @@ public sealed partial class PhraseEngine(PhraseCatalog catalog, Random rng)
     {
         MeasurementOutcome.Grown g => ComposeGrowth(member, g),
         MeasurementOutcome.Fallen f => ComposeFall(member, f),
+        MeasurementOutcome.Cut c => ComposeCut(member, c),
         MeasurementOutcome.Cooldown => Fill(PickAndRemember(catalog.Cooldown, member).Text, Name(member)),
         _ => throw new ArgumentOutOfRangeException(nameof(outcome)),
     };
@@ -37,6 +38,24 @@ public sealed partial class PhraseEngine(PhraseCatalog catalog, Random rng)
     public string NotYourButton(string name) =>
         Fill(Pick(catalog.Events[EventKind.NotYourButton]).Text, new() { ["name"] = name });
 
+    public string CutPrompt(string name, double oldLogLength, string startLength) =>
+        Fill(catalog.Misc["cutPrompt"], new()
+        {
+            ["name"] = name, ["oldLength"] = catalog.Formatter.Format(oldLogLength),
+            ["length"] = startLength,
+        });
+
+    public string CutCancelled(string name) =>
+        $"✂️ {name} · отменено\n{CutLine(EventKind.CutCancelled, name)}";
+
+    public string CutAtMinimum(string name, string startLength) =>
+        $"✂️ {name} · уже {startLength} · сначала /grow\n{CutLine(EventKind.CutAtMinimum, name)}";
+
+    public string NotYourCut(string name) => CutLine(EventKind.NotYourCut, name);
+
+    private string CutLine(EventKind kind, string name) =>
+        Fill(Pick(catalog.Events[kind]).Text, new() { ["name"] = name });
+
     public string Help() => catalog.Misc["help"];
 
     // ---------- Замеры ----------
@@ -60,6 +79,15 @@ public sealed partial class PhraseEngine(PhraseCatalog catalog, Random rng)
             ["name"] = member.DisplayName, ["delta"] = delta, ["length"] = length,
         });
         return $"{score}\n{joke}";
+    }
+
+    private string ComposeCut(Member member, MeasurementOutcome.Cut cut)
+    {
+        var before = catalog.Formatter.Format(cut.OldLogLength);
+        var after = catalog.Formatter.Format(cut.NewLogLength);
+        var pool = catalog.Cuts[SizeBuckets.Of(cut.OldLogLength)];
+        var joke = Fill(PickAndRemember(pool, member).Text, Name(member));
+        return $"✂️ {member.DisplayName} · {before} → {after}\n{joke}";
     }
 
     private string ComposeFall(Member member, MeasurementOutcome.Fallen fallen)

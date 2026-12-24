@@ -1,7 +1,7 @@
 namespace Galacdick.Domain;
 
 /// <summary>
-/// Доменный итог попытки замера: результат движка + события уровня игрока.
+/// Итог замера или добровольного сброса: результат движка + события уровня игрока.
 /// События уровня чата (свержение короля, отвал лидера) детектит вызывающий слой.
 /// </summary>
 public abstract record MeasurementOutcome
@@ -18,6 +18,9 @@ public abstract record MeasurementOutcome
 
     /// <summary>Отвалился. Детали (тяжесть, обнуление) — в <paramref name="Result"/>.</summary>
     public sealed record Fallen(MeasurementResult.Fall Result) : MeasurementOutcome;
+
+    /// <summary>Игрок сам подтвердил возврат к стартовой длине.</summary>
+    public sealed record Cut(double OldLogLength, double NewLogLength) : MeasurementOutcome;
 
     /// <summary>Сегодня уже мерил — состояние не тронуто, фраза из пула кулдауна.</summary>
     public sealed record Cooldown(DateOnly AlreadyMeasuredOn) : MeasurementOutcome;

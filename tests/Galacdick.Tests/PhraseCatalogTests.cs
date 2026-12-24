@@ -35,6 +35,7 @@ public class PhraseCatalogTests
         var texts = catalog.Growth.Values.SelectMany(pool => pool)
             .Concat(catalog.Falls.Values.SelectMany(pool => pool))
             .Concat(catalog.ZeroedFalls)
+            .Concat(catalog.Cuts.Values.SelectMany(pool => pool))
             .Concat(catalog.Cooldown)
             .Concat(catalog.Events.Values.SelectMany(pool => pool))
             .Select(p => p.Text.Trim()).ToList();
