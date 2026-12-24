@@ -14,6 +14,7 @@ public sealed partial class PhraseCatalog
     public required IReadOnlyDictionary<SizeBucket, List<PhraseEntry>> Growth { get; init; }
     public required IReadOnlyDictionary<(SizeBucket, FallSeverity), List<PhraseEntry>> Falls { get; init; }
     public required IReadOnlyList<PhraseEntry> ZeroedFalls { get; init; }
+    public required IReadOnlyDictionary<SizeBucket, List<PhraseEntry>> Cuts { get; init; }
     public required IReadOnlyList<PhraseEntry> Cooldown { get; init; }
     public required IReadOnlyDictionary<EventKind, List<PhraseEntry>> Events { get; init; }
     public required IReadOnlyDictionary<string, string> Misc { get; init; }
@@ -31,6 +32,7 @@ public sealed partial class PhraseCatalog
 
         var growth = ReadPhrases(Path.Combine(dir, "phrases", "growth.json"));
         var falls = ReadPhrases(Path.Combine(dir, "phrases", "falls.json"));
+        var cuts = ReadPhrases(Path.Combine(dir, "phrases", "cuts.json"));
         var cooldown = ReadPhrases(Path.Combine(dir, "phrases", "cooldown.json"));
         var events = ReadPhrases(Path.Combine(dir, "phrases", "events.json"));
         var misc = ReadPhrases(Path.Combine(dir, "phrases", "misc.json"));
@@ -46,6 +48,8 @@ public sealed partial class PhraseCatalog
                 .GroupBy(p => (Require(p.Bucket, p.Id, "falls: у фразы нет bucket"), p.Severity!.Value))
                 .ToDictionary(g => g.Key, g => g.ToList()),
             ZeroedFalls = [.. falls.Where(p => p.Severity == FallSeverity.Zeroed)],
+            Cuts = cuts.GroupBy(p => Require(p.Bucket, p.Id, "cuts: у фразы нет bucket"))
+                .ToDictionary(g => g.Key, g => g.ToList()),
             Cooldown = cooldown,
             Events = events
                 .GroupBy(p => Require(p.Event, p.Id, "events: у фразы нет event"))
@@ -54,7 +58,7 @@ public sealed partial class PhraseCatalog
             Comparisons = comparisons,
             Formatter = new LengthFormatter(units),
         };
-        catalog.Validate(growth, falls, cooldown, events, comparisons, units);
+        catalog.Validate(growth, falls, cuts, cooldown, events, comparisons, units);
         return catalog;
     }
 
@@ -69,6 +73,9 @@ public sealed partial class PhraseCatalog
         [EventKind.KingOverthrow] = ["oldKing", "newKing", "length"],
         [EventKind.LeaderFall] = ["name", "lost", "lostPercent", "length"],
         [EventKind.NotYourButton] = ["name"],
+        [EventKind.CutCancelled] = ["name"],
+        [EventKind.CutAtMinimum] = ["name"],
+        [EventKind.NotYourCut] = ["name"],
     };
 
     [GeneratedRegex(@"\{([a-zA-Z]+)\}")]
@@ -77,10 +84,10 @@ public sealed partial class PhraseCatalog
     public static IEnumerable<string> PlaceholdersOf(string text) =>
         PlaceholderRegex().Matches(text).Select(m => m.Groups[1].Value);
 
-    private void Validate(List<PhraseEntry> growth, List<PhraseEntry> falls, List<PhraseEntry> cooldown,
-        List<PhraseEntry> events, List<ComparisonEntry> comparisons, List<UnitEntry> units)
+    private void Validate(List<PhraseEntry> growth, List<PhraseEntry> falls, List<PhraseEntry> cuts,
+        List<PhraseEntry> cooldown, List<PhraseEntry> events, List<ComparisonEntry> comparisons, List<UnitEntry> units)
     {
-        var allIds = growth.Concat(falls).Concat(cooldown).Concat(events)
+        var allIds = growth.Concat(falls).Concat(cuts).Concat(cooldown).Concat(events)
             .Select(p => p.Id).Concat(comparisons.Select(c => c.Id)).ToList();
         var duplicate = allIds.GroupBy(id => id).FirstOrDefault(g => g.Count() > 1);
         Check(duplicate is null, $"дубль id «{duplicate?.Key}»");
@@ -89,7 +96,7 @@ public sealed partial class PhraseCatalog
             CheckTokens(p, GrowthTokens);
         foreach (var p in falls)
             CheckTokens(p, FallTokens);
-        foreach (var p in cooldown)
+        foreach (var p in cuts.Concat(cooldown))
             CheckTokens(p, ["name"]);
         foreach (var p in events)
             CheckTokens(p, EventTokens[Require(p.Event, p.Id, "events: нет event")]);
@@ -97,6 +104,7 @@ public sealed partial class PhraseCatalog
         foreach (var bucket in Enum.GetValues<SizeBucket>())
         {
             Check(Growth.TryGetValue(bucket, out var pool) && pool.Count > 0, $"growth: пуст бакет {bucket}");
+            Check(Cuts.TryGetValue(bucket, out var cp) && cp.Count > 0, $"cuts: пуст бакет {bucket}");
             foreach (var severity in (FallSeverity[])[FallSeverity.Light, FallSeverity.Heavy, FallSeverity.Catastrophic])
                 Check(Falls.TryGetValue((bucket, severity), out var fp) && fp.Count > 0,
                     $"falls: пуст пул {bucket}/{severity}");
@@ -105,7 +113,10 @@ public sealed partial class PhraseCatalog
         Check(Cooldown.Count > 0, "cooldown: пул пуст");
         foreach (var kind in Enum.GetValues<EventKind>())
             Check(Events.TryGetValue(kind, out var ep) && ep.Count > 0, $"events: пуст пул {kind}");
-        Check(Misc.ContainsKey("help"), "misc: нет текста help");
+        foreach (var key in new[] { "help", "cutPrompt", "cutFirst", "cutExpired", "cutChanged" })
+            Check(Misc.TryGetValue(key, out var text) && !string.IsNullOrWhiteSpace(text), $"misc: нет текста {key}");
+        Check(PlaceholdersOf(Misc["cutPrompt"]).ToHashSet().SetEquals(["name", "oldLength", "length"]),
+            "misc: подтверждение cutPrompt должно показывать имя, исходную и стартовую длину");
         Check(comparisons.Count > 0, "comparisons: каталог пуст");
         Check(units.Count >= 2 && units.Min(u => u.Meters) <= 0.01 && units.Max(u => u.Meters) >= 1e33,
             "units: лестница должна тянуться от сантиметров до запредельных единиц (≥ 1e33 м)");
@@ -142,6 +153,6 @@ public sealed partial class PhraseCatalog
 
     public string Stats =>
         $"рост {Growth.Sum(g => g.Value.Count)}, отвалы {Falls.Sum(f => f.Value.Count)} (+{ZeroedFalls.Count} обнуление), " +
-        $"кулдаун {Cooldown.Count}, события {Events.Sum(e => e.Value.Count)}, " +
+        $"срезы {Cuts.Sum(g => g.Value.Count)}, кулдаун {Cooldown.Count}, события {Events.Sum(e => e.Value.Count)}, " +
         $"сравнения {Comparisons.Count}";
 }

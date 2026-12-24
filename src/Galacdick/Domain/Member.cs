@@ -51,6 +51,19 @@ public sealed class Member
 
     public void Rename(string displayName) => DisplayName = displayName;
 
+    /// <summary>Подтверждённый /cut. Новый замер делает старую кнопку недействительной.
+    /// Добровольный сброс сохраняет статистику, рекорд и дату последнего замера.</summary>
+    public MeasurementOutcome.Cut? Cut(GameConfig config, int expectedMeasurements)
+    {
+        if (TotalMeasurements != expectedMeasurements || LogLength <= config.StartLogLength)
+            return null;
+
+        var old = LogLength;
+        LogLength = config.StartLogLength;
+        BeyondUniverseArmed = true;
+        return new MeasurementOutcome.Cut(old, LogLength);
+    }
+
     /// <summary>Анти-повтор фраз: кольцо последних ~25 id (phrases-algorithm.md §4).</summary>
     public void RememberPhrase(string id) => Remember(RecentPhraseIds, id, 25);
 
