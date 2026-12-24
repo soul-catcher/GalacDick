@@ -1,17 +1,12 @@
-using System.Text;
 using System.Text.RegularExpressions;
 using Galacdick.Domain;
 
 namespace Galacdick.Messaging;
 
-/// <summary>
-/// Сборка сообщений из слотов (phrases-algorithm.md §1):
-/// фраза исхода + [хвост-приправа] + [событийные строки]. Анти-повтор — кольца участника.
-/// </summary>
+/// <summary>Замер — строка результата и одна целая шутка (phrases-algorithm.md §1).</summary>
 public sealed partial class PhraseEngine(PhraseCatalog catalog, Random rng)
 {
-    /// <summary>Вероятность хвоста-приправы (phrases-algorithm.md §1).</summary>
-    private const double TailChance = 0.35;
+    private readonly ComparisonPicker _comparisons = new(catalog.Comparisons);
 
     public string ComposeMeasurement(Member member, MeasurementOutcome outcome) => outcome switch
     {
@@ -44,75 +39,53 @@ public sealed partial class PhraseEngine(PhraseCatalog catalog, Random rng)
 
     public string Help() => catalog.Misc["help"];
 
-    // ---------- Рост ----------
+    // ---------- Замеры ----------
 
     private string ComposeGrowth(Member member, MeasurementOutcome.Grown grown)
     {
-        var newX = grown.Result.NewLogLength;
-        var comparison = new ComparisonPicker(catalog.Comparisons).Pick(newX, member, rng);
-        var tokens = new Dictionary<string, string>
+        var result = grown.Result;
+        var x = result.NewLogLength;
+        var length = catalog.Formatter.Format(x);
+        var delta = catalog.Formatter.FormatMeters(Math.Pow(10, x) - Math.Pow(10, result.OldLogLength));
+        var score = $"{member.DisplayName} · +{delta} → {length}{Comparison(x, member)}";
+        if (result.Jackpot) score += " · 🎰 Джекпот";
+        if (grown.BeyondUniverse) score += " · 🌌 За пределами Вселенной";
+
+        // Оба достижения видны в счёте, но последнее слово остаётся за одной шуткой.
+        var pool = grown.BeyondUniverse ? catalog.Events[EventKind.Beyond]
+            : result.Jackpot ? catalog.Events[EventKind.Jackpot]
+            : FilterByX(catalog.Growth[SizeBuckets.Of(x)], x);
+        var joke = Fill(PickAndRemember(pool, member).Text, new()
         {
-            ["name"] = member.DisplayName,
-            ["delta"] = catalog.Formatter.FormatMeters(
-                Math.Pow(10, newX) - Math.Pow(10, grown.Result.OldLogLength)),
-            ["length"] = catalog.Formatter.Format(newX),
-            ["comparison"] = comparison ?? "",
-        };
-
-        var pool = FilterByX(catalog.Growth[SizeBuckets.Of(newX)], newX);
-        if (comparison is null)
-            pool = [.. pool.Where(p => !PhraseCatalog.PlaceholdersOf(p.Text).Contains("comparison"))];
-
-        var message = new StringBuilder();
-        if (grown.Result.Jackpot)
-            message.AppendLine(Fill(Pick(catalog.Events[EventKind.Jackpot]).Text, tokens));
-        message.Append(Fill(PickAndRemember(pool, member).Text, tokens));
-        AppendTail(message, member, SizeBuckets.Of(newX));
-        if (grown.BeyondUniverse)
-            message.Append('\n').Append(Fill(Pick(catalog.Events[EventKind.Beyond]).Text, tokens));
-        return message.ToString();
+            ["name"] = member.DisplayName, ["delta"] = delta, ["length"] = length,
+        });
+        return $"{score}\n{joke}";
     }
-
-    // ---------- Отвал ----------
 
     private string ComposeFall(Member member, MeasurementOutcome.Fallen fallen)
     {
         var fall = fallen.Result;
         var oldX = fall.OldLogLength;
-        // Отвал описывает то, ЧТО отвалилось: бакет по старому x, сравнение — для потерянной длины
-        var comparison = new ComparisonPicker(catalog.Comparisons)
-            .Pick(Math.Log10(Math.Pow(10, oldX) - Math.Pow(10, fall.NewLogLength)), member, rng);
-        var tokens = new Dictionary<string, string>
+        var length = catalog.Formatter.Format(fall.NewLogLength);
+        var lostMeters = Math.Pow(10, oldX) - Math.Pow(10, fall.NewLogLength);
+        var lost = catalog.Formatter.FormatMeters(lostMeters);
+        // Самый первый замер уже может дать обнуление на стартовой длине.
+        var loss = lostMeters > 0 ? $"−{lost}{Comparison(Math.Log10(lostMeters), member)} · " : "";
+        var label = fall.Zeroed ? "Обнуление" : "Отвал";
+        var score = $"💥 {label} · {member.DisplayName} · {loss}осталось {length}";
+
+        var pool = fall.Zeroed ? catalog.ZeroedFalls : catalog.Falls[(SizeBuckets.Of(oldX), fall.Severity)];
+        var joke = Fill(PickAndRemember(FilterByX(pool, oldX), member).Text, new()
         {
-            ["name"] = member.DisplayName,
-            ["lost"] = LostText(oldX, fall.NewLogLength),
+            ["name"] = member.DisplayName, ["lost"] = lost, ["length"] = length,
             ["lostPercent"] = LengthFormatter.FormatLostPercent(oldX, fall.NewLogLength),
-            ["length"] = catalog.Formatter.Format(fall.NewLogLength),
             ["oldLength"] = catalog.Formatter.Format(oldX),
-            ["comparison"] = comparison ?? "",
-        };
-
-        var pool = fall.Severity == FallSeverity.Zeroed
-            ? catalog.ZeroedFalls
-            : FilterByX(catalog.Falls[(SizeBuckets.Of(oldX), fall.Severity)], oldX);
-        if (comparison is null)
-            pool = [.. pool.Where(p => !PhraseCatalog.PlaceholdersOf(p.Text).Contains("comparison"))];
-
-        var message = new StringBuilder(Fill(PickAndRemember(pool, member).Text, tokens));
-        AppendTail(message, member, SizeBuckets.Of(oldX));
-        return message.ToString();
+        });
+        return $"{score}\n{joke}";
     }
 
-    // ---------- Общее ----------
-
-    private void AppendTail(StringBuilder message, Member member, SizeBucket bucket)
-    {
-        if (rng.NextDouble() >= TailChance) return;
-        // Универсальные хвосты + хвосты текущего масштаба; чужой масштаб не приклеиваем
-        var pool = catalog.Tails.Where(t => t.Bucket is null || t.Bucket == bucket).ToList();
-        var tail = PickAndRemember(pool, member);
-        message.Append('\n').Append(Fill(tail.Text, Name(member)));
-    }
+    private string Comparison(double x, Member member) =>
+        _comparisons.Pick(x, member, rng) is { } text ? $" (≈ {text})" : "";
 
     private string LostText(double oldX, double newX) =>
         catalog.Formatter.FormatMeters(Math.Pow(10, oldX) - Math.Pow(10, newX));
@@ -126,7 +99,11 @@ public sealed partial class PhraseEngine(PhraseCatalog catalog, Random rng)
     private PhraseEntry PickAndRemember(IReadOnlyList<PhraseEntry> pool, Member member)
     {
         var fresh = pool.Where(p => !member.RecentPhraseIds.Contains(p.Id)).ToList();
-        var picked = Pick(fresh.Count > 0 ? fresh : pool); // кольцо исчерпало пул — снимаем
+        // Когда игрок видел весь пул, выбираем из тех фраз, которые он видел давнее всего.
+        if (fresh.Count == 0)
+            fresh = pool.OrderBy(p => member.RecentPhraseIds.IndexOf(p.Id))
+                .Take((pool.Count + 1) / 2).ToList();
+        var picked = Pick(fresh);
         member.RememberPhrase(picked.Id);
         return picked;
     }
