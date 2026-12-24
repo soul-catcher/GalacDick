@@ -15,7 +15,6 @@ public sealed partial class PhraseCatalog
     public required IReadOnlyDictionary<(SizeBucket, FallSeverity), List<PhraseEntry>> Falls { get; init; }
     public required IReadOnlyList<PhraseEntry> ZeroedFalls { get; init; }
     public required IReadOnlyList<PhraseEntry> Cooldown { get; init; }
-    public required IReadOnlyList<PhraseEntry> Tails { get; init; }
     public required IReadOnlyDictionary<EventKind, List<PhraseEntry>> Events { get; init; }
     public required IReadOnlyDictionary<string, string> Misc { get; init; }
     public required IReadOnlyList<ComparisonEntry> Comparisons { get; init; }
@@ -33,7 +32,6 @@ public sealed partial class PhraseCatalog
         var growth = ReadPhrases(Path.Combine(dir, "phrases", "growth.json"));
         var falls = ReadPhrases(Path.Combine(dir, "phrases", "falls.json"));
         var cooldown = ReadPhrases(Path.Combine(dir, "phrases", "cooldown.json"));
-        var tails = ReadPhrases(Path.Combine(dir, "phrases", "tails.json"));
         var events = ReadPhrases(Path.Combine(dir, "phrases", "events.json"));
         var misc = ReadPhrases(Path.Combine(dir, "phrases", "misc.json"));
         var comparisons = Read<ComparisonsFile>(Path.Combine(dir, "comparisons.json")).Comparisons;
@@ -49,7 +47,6 @@ public sealed partial class PhraseCatalog
                 .ToDictionary(g => g.Key, g => g.ToList()),
             ZeroedFalls = [.. falls.Where(p => p.Severity == FallSeverity.Zeroed)],
             Cooldown = cooldown,
-            Tails = tails,
             Events = events
                 .GroupBy(p => Require(p.Event, p.Id, "events: у фразы нет event"))
                 .ToDictionary(g => g.Key, g => g.ToList()),
@@ -57,14 +54,14 @@ public sealed partial class PhraseCatalog
             Comparisons = comparisons,
             Formatter = new LengthFormatter(units),
         };
-        catalog.Validate(growth, falls, cooldown, tails, events, comparisons, units);
+        catalog.Validate(growth, falls, cooldown, events, comparisons, units);
         return catalog;
     }
 
     // ---------- Валидация ----------
 
-    private static readonly string[] GrowthTokens = ["name", "delta", "length", "comparison"];
-    private static readonly string[] FallTokens = ["name", "lost", "lostPercent", "length", "oldLength", "comparison"];
+    private static readonly string[] GrowthTokens = ["name", "delta", "length"];
+    private static readonly string[] FallTokens = ["name", "lost", "lostPercent", "length", "oldLength"];
     private static readonly Dictionary<EventKind, string[]> EventTokens = new()
     {
         [EventKind.Jackpot] = ["name", "delta", "length"],
@@ -81,21 +78,18 @@ public sealed partial class PhraseCatalog
         PlaceholderRegex().Matches(text).Select(m => m.Groups[1].Value);
 
     private void Validate(List<PhraseEntry> growth, List<PhraseEntry> falls, List<PhraseEntry> cooldown,
-        List<PhraseEntry> tails, List<PhraseEntry> events, List<ComparisonEntry> comparisons, List<UnitEntry> units)
+        List<PhraseEntry> events, List<ComparisonEntry> comparisons, List<UnitEntry> units)
     {
-        var allIds = growth.Concat(falls).Concat(cooldown).Concat(tails).Concat(events)
+        var allIds = growth.Concat(falls).Concat(cooldown).Concat(events)
             .Select(p => p.Id).Concat(comparisons.Select(c => c.Id)).ToList();
         var duplicate = allIds.GroupBy(id => id).FirstOrDefault(g => g.Count() > 1);
         Check(duplicate is null, $"дубль id «{duplicate?.Key}»");
 
         foreach (var p in growth)
-        {
             CheckTokens(p, GrowthTokens);
-            Check(PlaceholdersOf(p.Text).Contains("length"), $"growth «{p.Id}»: обязателен {{length}}");
-        }
         foreach (var p in falls)
             CheckTokens(p, FallTokens);
-        foreach (var p in cooldown.Concat(tails))
+        foreach (var p in cooldown)
             CheckTokens(p, ["name"]);
         foreach (var p in events)
             CheckTokens(p, EventTokens[Require(p.Event, p.Id, "events: нет event")]);
@@ -103,15 +97,12 @@ public sealed partial class PhraseCatalog
         foreach (var bucket in Enum.GetValues<SizeBucket>())
         {
             Check(Growth.TryGetValue(bucket, out var pool) && pool.Count > 0, $"growth: пуст бакет {bucket}");
-            Check(pool!.Any(p => !PlaceholdersOf(p.Text).Contains("comparison")),
-                $"growth: в бакете {bucket} нет фразы без {{comparison}} (деградация при щели шкалы)");
             foreach (var severity in (FallSeverity[])[FallSeverity.Light, FallSeverity.Heavy, FallSeverity.Catastrophic])
                 Check(Falls.TryGetValue((bucket, severity), out var fp) && fp.Count > 0,
                     $"falls: пуст пул {bucket}/{severity}");
         }
         Check(ZeroedFalls.Count > 0, "falls: пуст пул обнуления (severity=zeroed)");
         Check(Cooldown.Count > 0, "cooldown: пул пуст");
-        Check(Tails.Count > 0, "tails: пул пуст");
         foreach (var kind in Enum.GetValues<EventKind>())
             Check(Events.TryGetValue(kind, out var ep) && ep.Count > 0, $"events: пуст пул {kind}");
         Check(Misc.ContainsKey("help"), "misc: нет текста help");
@@ -151,6 +142,6 @@ public sealed partial class PhraseCatalog
 
     public string Stats =>
         $"рост {Growth.Sum(g => g.Value.Count)}, отвалы {Falls.Sum(f => f.Value.Count)} (+{ZeroedFalls.Count} обнуление), " +
-        $"кулдаун {Cooldown.Count}, хвосты {Tails.Count}, события {Events.Sum(e => e.Value.Count)}, " +
+        $"кулдаун {Cooldown.Count}, события {Events.Sum(e => e.Value.Count)}, " +
         $"сравнения {Comparisons.Count}";
 }

@@ -36,7 +36,7 @@ src/Galacdick/                    — основной проект: консо�
     BotDbContext.cs               — EF Core, PostgreSQL (Npgsql), маппинг Member
   Messaging/
     PhraseCatalog.cs              — загрузка/валидация пулов фраз из JSON
-    PhraseEngine.cs               — сборка сообщения из слотов (phrases-algorithm.md)
+    PhraseEngine.cs               — результат замера и один анекдот (phrases-algorithm.md)
     LengthFormatter.cs            — log10-метры → «2.06 тыс. км» по лестнице units.json
     ComparisonPicker.cs           — выбор объекта-сравнения + склонения
     RussianPlurals.cs             — one/few/many
@@ -61,7 +61,7 @@ tools/Galacdick.Sim/              — Монте-Карло тюнинг-сим�
 | `GameConfig` | Типизированные коэффициенты из `gameconfig.json`; значения зеркалят диздок §4. |
 | `BotDbContext` | `DbSet<Member>`, композитный ключ (ChatId, UserId), строка подключения (env `GALACDICK_DB_CONNECTION` / сокет по умолчанию). |
 | `PhraseCatalog` | Однократная загрузка и валидация всех JSON-пулов (битые плейсхолдеры/пустые бакеты → отказ старта). |
-| `PhraseEngine` | Исход + бакет → шаблон (веса, анти-повтор) → плейсхолдеры → хвост → событийные строки. |
+| `PhraseEngine` | Форматирует результат, выбирает один текст по исходу и масштабу с учётом редкости и повторов. Отдельно готовит объявления чата. |
 | `LengthFormatter` / `ComparisonPicker` | Форматирование длины; выбор и склонение сравнения. |
 | `GalacdickBot` | Команды и callback'и; проверка «чужой кнопки»; кулдаун только в группах (`ChatType.Private` → `enforceCooldown: false`; даблклик по клавиатуре в личке гасит кольцо отработавших message.Id — одна клавиатура = один замер); детект событий чата через `ChatEventDetector`: свержение короля / отвал лидера — сравнение топ-1 до и после замера (`KingOfChatAsync`). Усекает DisplayName до 128 символов перед Create/Rename (лимит колонки — только метаданные). |
 | `Program` | ~50 строк ручной композиции. |

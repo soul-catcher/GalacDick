@@ -23,10 +23,24 @@ public class PhraseCatalogTests
         Assert.True(catalog.Falls.Values.Sum(p => p.Count) >= 180, catalog.Stats);
         Assert.True(catalog.ZeroedFalls.Count >= 8, catalog.Stats);
         Assert.True(catalog.Cooldown.Count >= 20, catalog.Stats);
-        Assert.True(catalog.Tails.Count >= 50, catalog.Stats);
         Assert.True(catalog.Events.Values.Sum(p => p.Count) >= 70, catalog.Stats);
         Assert.True(catalog.Comparisons.Count >= 120, catalog.Stats);
         Assert.True(catalog.Misc.ContainsKey("help"));
+    }
+
+    [Fact]
+    public void Catalog_HasAtLeastFiveHundredDistinctJokes()
+    {
+        var catalog = PhraseCatalog.Load();
+        var texts = catalog.Growth.Values.SelectMany(pool => pool)
+            .Concat(catalog.Falls.Values.SelectMany(pool => pool))
+            .Concat(catalog.ZeroedFalls)
+            .Concat(catalog.Cooldown)
+            .Concat(catalog.Events.Values.SelectMany(pool => pool))
+            .Select(p => p.Text.Trim()).ToList();
+
+        Assert.Distinct(texts);
+        Assert.True(texts.Count >= 500, catalog.Stats);
     }
 
     // ---------- Испорченные копии ----------

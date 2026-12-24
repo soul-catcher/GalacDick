@@ -5,7 +5,7 @@ namespace Galacdick.Tests;
 
 /// <summary>
 /// Сборка сообщений PhraseEngine на боевом каталоге (phrases-algorithm.md §1, §4):
-/// заполнение всех плейсхолдеров, кольцо анти-повтора, масштабные хвосты, события.
+/// заполнение всех плейсхолдеров, кольцо анти-повтора, выбор одной шутки, события.
 /// Где важен конкретный выбор фразы — FakeRandom (бросок 0.0 берёт первую фразу пула);
 /// где важна только структура сообщения — Random с фиксированным сидом.
 /// </summary>
@@ -37,7 +37,6 @@ public class PhraseEngineTests
         var message = engine.ComposeMeasurement(NewMember(), Grown(-1.0, 0.0));
 
         AssertClean(message);
-        // {length} обязателен в каждой фразе роста → отформатированная длина всегда в тексте
         Assert.Contains(Catalog.Formatter.Format(0.0), message); // «1 м»
     }
 
@@ -73,18 +72,13 @@ public class PhraseEngineTests
     public void ComposeMeasurement_MainPhraseDoesNotRepeatWithinRingWindow()
     {
         var member = NewMember();
-        // Сид подобран под текущие пулы: окно из 20 сообщений без повтора основной фразы.
-        // Токены постоянны (x не меняется), поэтому повтор шаблона = повтор первой строки
         var engine = new PhraseEngine(Catalog, new Random(9));
-
-        var firstLines = new List<string>();
-        for (var i = 0; i < 100; i++)
-            firstLines.Add(engine.ComposeMeasurement(member, Grown(0.2, 0.3)).Split('\n')[0]);
-
-        const int window = 20; // меньше кольца в 25 (phrases-algorithm.md §4)
-        for (var start = 0; start + window <= firstLines.Count; start++)
-            Assert.True(firstLines.Skip(start).Take(window).Distinct().Count() == window,
-                $"повтор основной фразы в окне сообщений [{start}..{start + window - 1}]");
+        var jokes = new HashSet<string>();
+        for (var i = 0; i < 20; i++)
+        {
+            var message = engine.ComposeMeasurement(member, Grown(0.2, 0.3));
+            Assert.True(jokes.Add(message.Split('\n', 2)[1]), $"повтор шутки: {message}");
+        }
     }
 
     // ---------- Отвал ----------
@@ -109,6 +103,37 @@ public class PhraseEngineTests
         AssertClean(engine.ComposeMeasurement(NewMember(), fallen));
     }
 
+    [Fact]
+    public void FirstRollZeroed_DoesNotReportNegativeZeroOrCompareANonexistentLoss()
+    {
+        var member = NewMember();
+        var engine = new PhraseEngine(Catalog, new FakeRandom(0));
+        var fall = new MeasurementOutcome.Fallen(new MeasurementResult.Fall(-1, -1, 2.5, FallSeverity.Zeroed));
+
+        var parts = engine.ComposeMeasurement(member, fall).Split('\n', 2);
+        Assert.Equal("💥 Обнуление · Космонавт · осталось 10 см", parts[0]);
+        AssertClean(parts[1]);
+        Assert.Empty(member.RecentComparisonIds);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    public void Zeroed_RespectsTheSizeBeforeTheRoll(double oldX)
+    {
+        var member = NewMember();
+        var engine = new PhraseEngine(Catalog, new Random(42));
+        var fall = new MeasurementOutcome.Fallen(new MeasurementResult.Fall(oldX, -1, 2.5, FallSeverity.Zeroed));
+        var expected = Catalog.ZeroedFalls
+            .Where(p => (p.MinX ?? double.MinValue) <= oldX && oldX <= (p.MaxX ?? double.MaxValue))
+            .Select(p => p.Id).ToHashSet();
+
+        for (var i = 0; i < expected.Count; i++)
+            engine.ComposeMeasurement(member, fall);
+
+        Assert.Equal(expected.Order(), member.RecentPhraseIds.Order());
+    }
+
     // ---------- Кулдаун ----------
 
     [Fact]
@@ -122,6 +147,19 @@ public class PhraseEngineTests
 
         AssertClean(message);
         Assert.NotEmpty(member.RecentPhraseIds); // кулдаун-фразы крутятся через то же кольцо
+    }
+
+    [Fact]
+    public void Cooldown_ExhaustedPoolDoesNotRepeatTheLastJoke()
+    {
+        var member = NewMember();
+        var engine = new PhraseEngine(Catalog, new FakeRandom(0));
+        foreach (var phrase in Catalog.Cooldown.Reverse()) member.RememberPhrase(phrase.Id);
+        var previous = member.RecentPhraseIds[^1];
+
+        engine.ComposeMeasurement(member, new MeasurementOutcome.Cooldown(new DateOnly(2026, 7, 17)));
+
+        Assert.NotEqual(previous, member.RecentPhraseIds[^1]);
     }
 
     // ---------- События чата ----------
@@ -160,24 +198,58 @@ public class PhraseEngineTests
         Assert.False(string.IsNullOrWhiteSpace(engine.Help()));
     }
 
-    // ---------- Хвосты-приправы ----------
-
-    [Fact]
-    public void AppendTail_NeverGluesForeignScaleTail()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void Growth_ReportsAllBonusesButTellsOneJoke(bool jackpot, bool beyond)
     {
         var member = NewMember();
-        var engine = new PhraseEngine(Catalog, new Random(7));
-        var foreignTails = Catalog.Tails
-            .Where(t => t.Bucket is not null and not SizeBucket.Human)
-            .Select(t => t.Text).ToArray();
+        var engine = new PhraseEngine(Catalog, new Random(4));
+        var x = beyond ? 28.1 : 0.0;
+        var outcome = new MeasurementOutcome.Grown(
+            new MeasurementResult.Growth(x - 0.2, x, jackpot), beyond, NewRecord: true);
 
-        // 200 сообщений на человеческом масштабе (~1 м): при ~35 % хвостов их наберётся десятки,
-        // но бакетные хвосты чужих масштабов (город/планета/omega) не имеют права приклеиться
-        for (var i = 0; i < 200; i++)
-        {
-            var message = engine.ComposeMeasurement(member, Grown(-0.1, 0.0));
-            foreach (var tail in foreignTails)
-                Assert.DoesNotContain(tail.Replace("{name}", member.DisplayName), message);
-        }
+        var parts = engine.ComposeMeasurement(member, outcome).Split('\n', 2);
+        Assert.Equal(2, parts.Length);
+        Assert.Equal(jackpot, parts[0].Contains("Джекпот"));
+        Assert.Equal(beyond, parts[0].Contains("За пределами"));
+        Assert.Contains(Catalog.Formatter.Format(x), parts[0]);
+        var delta = Catalog.Formatter.FormatMeters(Math.Pow(10, x) - Math.Pow(10, x - 0.2));
+        Assert.Contains("+" + delta, parts[0]);
+
+        var pool = beyond ? Catalog.Events[EventKind.Beyond]
+            : jackpot ? Catalog.Events[EventKind.Jackpot] : Catalog.Growth[SizeBucket.Human];
+        var id = Assert.Single(member.RecentPhraseIds);
+        var selected = Assert.Single(pool, p => p.Id == id);
+        var expected = selected.Text.Replace("{name}", member.DisplayName)
+            .Replace("{length}", Catalog.Formatter.Format(x)).Replace("{delta}", delta);
+        Assert.Equal(expected, parts[1]);
+    }
+
+    [Fact]
+    public void Fall_DescribesTheLostPieceAtItsOriginalScale()
+    {
+        var member = NewMember();
+        var engine = new PhraseEngine(Catalog, new Random(6));
+        var fall = new MeasurementOutcome.Fallen(new MeasurementResult.Fall(3, 0, 3, FallSeverity.Heavy));
+
+        var parts = engine.ComposeMeasurement(member, fall).Split('\n', 2);
+        Assert.Contains("−999 м", parts[0]);
+        Assert.Contains("осталось 1 м", parts[0]);
+        var id = Assert.Single(member.RecentPhraseIds);
+        var selected = Assert.Single(Catalog.Falls[(SizeBucket.City, FallSeverity.Heavy)], p => p.Id == id);
+        Assert.Equal(selected.Text.Replace("{name}", member.DisplayName), parts[1]);
+    }
+
+    [Fact]
+    public void Growth_WithoutComparison_StillPrintsTheScoreAndJoke()
+    {
+        var engine = new PhraseEngine(Catalog, new Random(1));
+        var parts = engine.ComposeMeasurement(NewMember(), Grown(49.9, 50)).Split('\n', 2);
+        Assert.Contains(Catalog.Formatter.Format(50), parts[0]);
+        Assert.DoesNotContain("≈", parts[0]);
+        AssertClean(parts[1]);
     }
 }
